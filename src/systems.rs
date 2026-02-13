@@ -46,6 +46,18 @@ impl DownloadRateLimiter {
         self.requests.len() < settings.rate_limit_requests
     }
 
+    /// Remove buffered requests that don't match the given zoom level.
+    /// This prevents stale zoom-level tiles from blocking the download pipeline
+    /// when the user zooms rapidly through multiple levels.
+    fn clear_stale_requests(&mut self, current_zoom: ZoomLevel) {
+        let before = self.buffered_requests.len();
+        self.buffered_requests.retain(|r| r.zoom_level == current_zoom);
+        let removed = before - self.buffered_requests.len();
+        if removed > 0 {
+            debug!("Cleared {} stale buffered tile requests (kept zoom {})", removed, current_zoom.to_u8());
+        }
+    }
+
     fn buffer_request(
         &mut self,
         coords: (u32, u32),
@@ -141,6 +153,10 @@ pub fn download_slippy_tiles(
     );
 
     for download_slippy_tile in download_slippy_tile_messages.read() {
+        // Clear buffered requests at stale zoom levels so the current zoom's
+        // tiles get downloaded first, preventing queue starvation during rapid zooming.
+        rate_limiter.clear_stale_requests(download_slippy_tile.zoom_level);
+
         let radius = download_slippy_tile.radius.0;
         let slippy_tile_coords = download_slippy_tile.get_slippy_tile_coordinates();
 
